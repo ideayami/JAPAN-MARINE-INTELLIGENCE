@@ -50,6 +50,7 @@ app.innerHTML = `
       <nav class="site-nav" aria-label="メインナビゲーション">
         <a href="#/">トップ</a>
         <a href="#/data">実データ</a>
+        <a href="#/species">魚種別</a>
         <a href="#/fisheries">漁業統計</a>
         <a href="#/aquaculture">養殖業分析</a>
         <a href="#/resources">水産資源</a>
@@ -97,7 +98,7 @@ function sourceCards(): HTMLElement {
 
 
 interface SeriesMeta { file: string; code: string; name: string; unit: string; category: string; from: number; to: number; years: number[]; count: number }
-interface MarineIndex { retrievedAt: string; prefectures: string[]; series: SeriesMeta[]; seriesTotal: number; ports: { files: string[]; count: number }; sources: Array<{ name: string; url: string; license: string; note: string }> }
+interface MarineIndex { retrievedAt: string; prefectures: string[]; series: SeriesMeta[]; seriesTotal: number; ports: { files: string[]; count: number }; species?: { file: string; groups: number; items: number; count: number }; catalog?: { file: string; count: number }; sources: Array<{ name: string; url: string; license: string; note: string }> }
 interface SeriesData { code: string; name: string; unit: string; category: string; rows: Array<[number, Array<number | null>]> }
 type PortRow = [string, number, number, string, number];
 
@@ -346,12 +347,146 @@ async function renderRegionsReal(): Promise<void> {
   page.append(prefSel, wrap, sourceNote(index));
 }
 
+interface SpeciesGroup { id: string; title: string; unit: string; years: number[]; count: number; items: Array<{ name: string; values: Array<number | null> }> }
+interface SpeciesData { retrievedAt: string; source: { name: string; url: string; license: string; note: string }; groups: SpeciesGroup[]; nationalIndicators: Array<{ name: string; unit: string; code: string; values: Array<[number, number | null]> }>; nationalSource: { name: string; url: string; license: string; note: string } }
+
+async function renderSpecies(): Promise<void> {
+  const page = el('section', '');
+  page.append(el('h1', '', '魚種別分析（実データ）'), notice(),
+    el('p', '', '農林水産省「令和3年漁業・養殖業生産統計」の全国表です。魚種別・漁業種類別・養殖魚種別・内水面魚種別・部門別は2011〜2021年、主要魚種の累年表は1926〜2021年です。資源量の推定値ではなく、公表された生産量（実績）です。'));
+  const status = el('p', 'meta', '魚種別データを読み込み中です…');
+  page.append(status);
+  root.replaceChildren(page);
+  let data: SpeciesData;
+  try {
+    const res = await fetch('data/marine/species.json');
+    if (!res.ok) throw new Error(String(res.status));
+    data = (await res.json()) as SpeciesData;
+  } catch { status.textContent = '魚種別データを取得できませんでした（未取得）。'; return; }
+  status.remove();
+  const controls = el('div', 'controls');
+  const groupSel = el('select', 'input'); groupSel.setAttribute('aria-label', '表の種類');
+  for (const g of data.groups) { const o = el('option', '', `${g.title}（${g.items.length}項目・${g.unit}）`); o.value = g.id; groupSel.append(o); }
+  const yearSel = el('select', 'input'); yearSel.setAttribute('aria-label', '年');
+  const search = el('input', 'input'); search.placeholder = '魚種・項目名で検索（例：まぐろ）'; search.setAttribute('aria-label', '魚種・項目名で検索');
+  const itemSel = el('select', 'input'); itemSel.setAttribute('aria-label', '推移を見る項目');
+  controls.append(groupSel, yearSel, search, itemSel);
+  const info = el('p', 'meta');
+  const csvBtn = el('button', 'button secondary', '表示中をCSVで保存（出典付き）'); csvBtn.type = 'button';
+  const [table, tbody] = makeTable(['順位', '項目', '値', '単位', '年', '前年との増減率']);
+  const wrap = el('div', 'table-wrap'); wrap.append(table);
+  const trendTitle = el('h2', '', '項目別の推移');
+  const chartSlot = el('div');
+  const [trendTable, trendBody] = makeTable(['年', '値', '単位']);
+  const trendWrap = el('div', 'table-wrap'); trendWrap.append(trendTable);
+  const srcBox = el('div', 'card notice');
+  srcBox.append(el('h3', '', '出典・取得日・利用条件'));
+  for (const src of [data.source, data.nationalSource]) {
+    const a = el('a', '', src.name); a.href = src.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    const line = el('p', 'meta');
+    line.append(a, document.createTextNode(`／取得日：${data.retrievedAt}／利用条件：${src.license}。${src.note}`));
+    srcBox.append(line);
+  }
+  const natTitle = el('h2', '', '全国指標（統計ダッシュボード）');
+  const [natTable, natBody] = makeTable(['指標', '最新年', '最新値', '単位', '対象期間', '値の件数']);
+  const natWrap = el('div', 'table-wrap'); natWrap.append(natTable);
+  natBody.replaceChildren(...data.nationalIndicators.map((n) => {
+    const present = n.values.filter((v) => v[1] !== null);
+    const latest = present[present.length - 1];
+    const tr = el('tr');
+    tr.append(el('td', '', n.name), el('td', '', latest ? `${latest[0]}年` : 'データなし'), el('td', '', latest ? fmt(latest[1]) : 'データなし'), el('td', '', n.unit),
+      el('td', '', n.values.length ? `${n.values[0]?.[0]}〜${n.values[n.values.length - 1]?.[0]}年` : 'データなし'), el('td', '', `${present.length}件`));
+    return tr;
+  }));
+  page.append(controls, info, csvBtn, wrap, trendTitle, chartSlot, trendWrap, natTitle, natWrap, srcBox);
+
+  const draw = () => {
+    const group = data.groups.find((g) => g.id === groupSel.value) ?? data.groups[0];
+    if (!group) return;
+    if (yearSel.dataset.group !== group.id) {
+      yearSel.replaceChildren(...[...group.years].reverse().map((y) => { const o = el('option', '', `${y}年`); o.value = String(y); return o; }));
+      yearSel.dataset.group = group.id;
+      itemSel.replaceChildren(...group.items.map((it, i) => { const o = el('option', '', it.name); o.value = String(i); return o; }));
+    }
+    const yi = group.years.indexOf(Number(yearSel.value));
+    const q = search.value.trim();
+    const rows = group.items.map((it) => {
+      const value = yi >= 0 ? (it.values[yi] ?? null) : null;
+      const prev = yi > 0 ? (it.values[yi - 1] ?? null) : null;
+      return { name: it.name, value, change: value !== null && prev !== null && prev !== 0 ? ((value - prev) / Math.abs(prev)) * 100 : null };
+    }).filter((x) => !q || x.name.includes(q));
+    const ranked = [...rows].filter((x) => x.value !== null).sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+    const rankOf = new Map(ranked.map((x, i) => [x.name, i + 1]));
+    const shown = [...rows].sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
+    tbody.replaceChildren(...shown.map((x) => {
+      const tr = el('tr');
+      tr.append(el('td', '', x.value === null ? '—' : String(rankOf.get(x.name) ?? '—')), el('td', '', x.name), el('td', '', fmt(x.value)), el('td', '', group.unit), el('td', '', `${group.years[yi]}年`), el('td', '', pct(x.change)));
+      return tr;
+    }));
+    if (!shown.length) { const tr = el('tr'); const td = el('td', '', '該当する項目がありません。'); td.colSpan = 6; tr.append(td); tbody.append(tr); }
+    info.textContent = `${group.title}／対象期間：${group.years[0]}〜${group.years[group.years.length - 1]}年／項目：${group.items.length}件／値の件数：${group.count.toLocaleString('ja-JP')}件／表示：${shown.length}項目（${group.years[yi]}年・値の大きい順）／取得日：${data.retrievedAt}`;
+    csvBtn.onclick = () => downloadCsv(`marine-species-${group.id}-${group.years[yi]}.csv`, [
+      ['出典', `${data.source.name}（${data.source.license}）`], ['取得日', data.retrievedAt], ['表', group.title], ['単位', group.unit], ['年', String(group.years[yi])],
+      ['順位', '項目', '値', '前年との増減率(%)'],
+      ...shown.map((x) => [x.value === null ? '' : String(rankOf.get(x.name) ?? ''), x.name, x.value === null ? '' : String(x.value), x.change === null ? '' : x.change.toFixed(2)]),
+    ]);
+    const item = group.items[Number(itemSel.value)] ?? group.items[0];
+    if (item) {
+      trendTitle.textContent = `${item.name}の推移：${group.title}`;
+      chartSlot.replaceChildren(trendChart(group.years.map((y, i) => [y, [item.values[i] ?? null]] as [number, Array<number | null>]), 0, group.unit));
+      trendBody.replaceChildren(...group.years.map((y, i) => {
+        const tr = el('tr');
+        tr.append(el('td', '', `${y}年`), el('td', '', fmt(item.values[i] ?? null)), el('td', '', group.unit));
+        return tr;
+      }));
+    }
+  };
+  groupSel.addEventListener('change', draw);
+  yearSel.addEventListener('change', draw);
+  search.addEventListener('input', draw);
+  itemSel.addEventListener('change', draw);
+  draw();
+}
+
+interface CatalogData { retrievedAt: string; count: number; source: { name: string; url: string; license: string; note: string }; items: Array<{ title: string; org: string; modified: string; resources: number; url: string }> }
+
+async function renderCatalogInto(slot: HTMLElement): Promise<void> {
+  let data: CatalogData;
+  try {
+    const res = await fetch('data/marine/catalog.json');
+    if (!res.ok) throw new Error(String(res.status));
+    data = (await res.json()) as CatalogData;
+  } catch { slot.append(el('p', 'meta', 'カタログデータを取得できませんでした（未取得）。')); return; }
+  slot.append(el('h2', '', '漁業・水産関連データセットカタログ（実データ）'),
+    el('p', 'meta', `${data.source.name}／取得日：${data.retrievedAt}／${data.source.license}。${data.source.note}`));
+  const search = el('input', 'input'); search.placeholder = 'データセット名・提供機関で検索'; search.setAttribute('aria-label', 'データセット名・提供機関で検索');
+  const info = el('p', 'meta');
+  const [table, tbody] = makeTable(['データセット名', '提供機関', '更新日', 'リソース数', '公式ページ']);
+  const wrap = el('div', 'table-wrap'); wrap.append(table);
+  const draw = () => {
+    const q = search.value.trim();
+    const matched = data.items.filter((x) => !q || x.title.includes(q) || x.org.includes(q));
+    tbody.replaceChildren(...matched.slice(0, 100).map((x) => {
+      const tr = el('tr');
+      const a = el('a', '', '開く'); a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      const td = el('td'); td.append(a);
+      tr.append(el('td', '', x.title), el('td', '', x.org || 'データなし'), el('td', '', x.modified || 'データなし'), el('td', '', String(x.resources)), td);
+      return tr;
+    }));
+    info.textContent = `全${data.count}件中 ${matched.length}件が該当（最大100件表示）`;
+  };
+  search.addEventListener('input', draw);
+  draw();
+  slot.append(search, info, wrap);
+}
+
 function renderHome(): void {
   const page = el('section', '');
   page.append(el('h1', '', '日本の水産業を、データでつなぐ'), notice());
   const grid = el('div', 'card-grid');
   const cards: Array<[string, string, string]> = [
-    ['実データ（都道府県別統計・漁港）', '統計17系列・値17,750件と漁港586件を検索・絞り込み', '#/data'],
+    ['実データ（都道府県別統計・漁港）', '統計29系列・値26,116件と漁港586件を検索・絞り込み', '#/data'],
+    ['魚種別分析（実データ）', '魚種別・漁業種類別・養殖魚種別の全国生産量（2011〜2021年、累年は1926年〜）', '#/species'],
     ['全国漁業統計', '漁獲量・生産額・就業者数', '#/fisheries'],
     ['養殖業分析', '品目別養殖生産と技術', '#/aquaculture'],
     ['水産資源モニター', '資源評価と漁獲動向', '#/resources'],
@@ -508,9 +643,12 @@ function renderAi(): void {
 function renderSources(): void {
   const page = el('section', '');
   page.append(el('h1', '', 'データソース・更新状況'), notice(),
-    el('p', '', '実データ：総務省統計局 統計ダッシュボード WebAPI（公共データ利用規約PDL1.0・出典表示、2026-12-20取得、都道府県別17系列・値17,750件）とOpenStreetMap（ODbL 1.0・© OpenStreetMap contributors、漁港586件）。その他の情報源は利用規約を確認し、無断スクレイピングはしません。'),
+    el('p', '', '実データ：総務省統計局 統計ダッシュボード WebAPI（公共データ利用規約PDL1.0・出典表示、2026-12-20取得、都道府県別29系列・値26,116件と全国指標2件）、農林水産省「令和3年漁業・養殖業生産統計」（政府標準利用規約第2.0版、魚種別等6表・195項目・値3,198件）、OpenStreetMap（ODbL 1.0・© OpenStreetMap contributors、漁港586件）、e-Govデータポータルのカタログメタデータ150件。その他の情報源は利用規約を確認し、無断スクレイピングはしません。'),
     sourceCards());
+  const catalogSlot = el('div');
+  page.append(catalogSlot);
   root.replaceChildren(page);
+  void renderCatalogInto(catalogSlot);
 }
 
 function renderAbout(): void {
@@ -524,7 +662,8 @@ function renderAbout(): void {
 
 function route(): void {
   const hash = location.hash;
-  if (hash.startsWith('#/data')) void renderStats('実データ：都道府県別水産統計');
+  if (hash.startsWith('#/species')) void renderSpecies();
+  else if (hash.startsWith('#/data')) void renderStats('実データ：都道府県別水産統計');
   else if (hash.startsWith('#/fisheries')) void renderStats('全国漁業統計（実データ）', '漁獲量');
   else if (hash.startsWith('#/aquaculture')) void renderStats('養殖業分析（実データ）', '養殖');
   else if (hash.startsWith('#/resources')) categorySearch('水産資源モニター', '資源量の推定値と実測値を混同しません。', RESOURCES, '資源で検索（例：TAC）');

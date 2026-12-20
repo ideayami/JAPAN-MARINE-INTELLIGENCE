@@ -20,3 +20,8 @@ test('全国水産マップ・推移グラフ・CSVがある', () => {
   assert.match(main, /前回値との増減率/);
   assert.match(main, /非公開の漁場位置や個人の操業位置は含みません/);
 });
+test('魚種別分析とカタログがある', () => {
+  assert.match(main, /魚種別分析（実データ）/);
+  assert.match(main, /漁業・水産関連データセットカタログ/);
+  assert.match(main, /令和3年漁業・養殖業生産統計/);
+});
