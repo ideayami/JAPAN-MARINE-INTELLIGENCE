@@ -17,6 +17,23 @@ const SOURCES = [
   { name: 'e-Stat', url: 'https://www.e-stat.go.jp/', note: '漁業統計・地域別統計' },
 ];
 
+
+const CATEGORY_INFO: Record<string, { summary: string; source: string; url: string }> = {
+  '魚種別資源評価': { summary: '水産研究・教育機構が192魚種の資源評価を実施し、魚種・系群ごとに結果を公表しています。評価対象魚種と海域・系群の一覧が公式ページで確認できます。', source: '水産研究・教育機構「資源評価対象魚種一覧」', url: 'https://www.fra.go.jp/shigen/fisheries_resources/stock_assessment_result/enshi_kokushi_betsu.html' },
+  '漁獲量の変化': { summary: '資源評価では漁獲量・努力量・体長組成等のデータを収集し、資源量と漁獲の強さの水準と動向を把握します。魚種ごとの推移は公式の評価結果で確認できます。', source: '水産庁「我が国周辺の水産資源」', url: 'https://www.jfa.maff.go.jp/j/kikaku/wpaper/r03_h/trend/1/t1_3_1.html' },
+  '漁獲可能量（TAC）': { summary: 'TACは魚種ごとに年間の漁獲可能量を定める制度です。対象はクロマグロ、サンマ、スケトウダラ、マアジ、マイワシ、サバ類、スルメイカ、ズワイガニ等で、資源評価に基づき毎年決定されます。', source: '水産庁「我が国の資源管理」', url: 'https://www.jfa.maff.go.jp/j/kikaku/wpaper/r01_h/trend/1/t1_1_2.html' },
+  '漁獲規制情報': { summary: '資源管理は投入量規制・技術的規制・産出量規制（TAC）を組み合わせて行われます。漁業ごとの具体的な規制は水産庁・都道府県の公式情報で確認してください。', source: '水産庁「我が国の資源管理」', url: 'https://www.jfa.maff.go.jp/j/kikaku/wpaper/r01_h/trend/1/t1_1_2.html' },
+  '禁漁期間': { summary: '禁漁期間は魚種・漁業・海域ごとに定められます。全国一律の期間はないため、対象魚種と海域を指定して水産庁・都道府県の公式情報で確認してください。個別の期間はここでは未確認です（魚種・海域で異なるため）。', source: '水産庁', url: 'https://www.jfa.maff.go.jp/' },
+  '海域別資源状況': { summary: '資源評価は系群・海域ごとに行われ、MSYベースの評価や高位・中位・低位の3区分による評価が公表されています。', source: '水産庁「我が国周辺の水産資源」', url: 'https://www.jfa.maff.go.jp/j/kikaku/wpaper/r03_h/trend/1/t1_3_1.html' },
+  '資源管理制度': { summary: '新漁業法ではMSYを達成する目標を設定し、管理手法はTACを基本とすることとされています。特定水産資源ごとに目標管理基準値・限界管理基準値が定められます。', source: '水産庁「我が国の資源管理」', url: 'https://www.jfa.maff.go.jp/j/kikaku/wpaper/r01_h/trend/1/t1_1_2.html' },
+  '海水温の変化': { summary: '気象庁・文部科学省の報告書では、日本近海の年平均海面水温は近年（1995〜2024年）で20世紀初めに比べ+1.19℃とされています。', source: '気象庁「日本の気候変動2025」', url: 'https://www.data.jma.go.jp/cpdinfo/ccj/2025/html_honpen/cc2025_honpen_2.html' },
+  '海洋酸性化': { summary: '気象庁によると日本近海の表面海水中のpHは1998〜2025年に10年あたり0.022低下し、世界平均と同程度の割合で海洋酸性化が進行しています。', source: '気象庁「海洋の健康診断表」', url: 'https://ds.data.jma.go.jp/kaiyou/shindan/a_3/pHtrend_jpn/pHtrend_jpn.html' },
+  '赤潮情報': { summary: '赤潮は養殖魚類の被害やノリへの影響を引き起こすため、発生予察・モニタリング・防除技術の研究が進められています。現在の発生状況は都道府県等の公式情報で確認してください。', source: '環境省（有明海・八代海等再生関連資料）', url: 'https://www.env.go.jp/council/content/i_13/000300282.pdf' },
+  '海洋ごみ': { summary: '海洋ごみは海岸機能の低下や環境・景観の悪化、船舶航行の妨げが懸念され、都道府県・市町村による回収・処理への支援が行われています。', source: '環境省（海岸漂着物等地域対策推進事業）', url: 'https://www.env.go.jp/council/content/i_13/000300282.pdf' },
+  '海洋環境の長期変化': { summary: '気象庁は海面水温・海面水位・pHなどの長期変化を「海洋の健康診断表」と気候変動報告書で公表しています。', source: '気象庁「日本の気候変動2025」', url: 'https://www.data.jma.go.jp/cpdinfo/ccj/2025/html_honpen/cc2025_honpen_2.html' },
+  '魚種別生息環境研究': { summary: '水産研究・教育機構と都道府県水産試験研究機関等が、市場調査・調査船による海洋観測・生物学的調査を通じて資源と生息環境の研究を行っています。', source: '水産庁「我が国周辺の水産資源」', url: 'https://www.jfa.maff.go.jp/j/kikaku/wpaper/r03_h/trend/1/t1_3_1.html' },
+};
+
 interface Bookmark { title: string; kind: string; note: string }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
@@ -318,8 +335,15 @@ function categorySearch(title: string, lead: string, items: string[], placeholde
     const q = search.value.trim();
     for (const item of items.filter((i) => !q || i.includes(q))) {
       const card = el('article', 'card');
-      card.append(el('h3', '', item), el('p', '', '統計・公開情報：未取得（公式情報で確認）'),
-        el('p', 'meta', '対象期間・単位・出典・更新日：未確認。古いデータを最新情報として表示しません。'));
+      const info = CATEGORY_INFO[item];
+      if (info) {
+        const link = el('a', 'button secondary', '公式ページを開く');
+        link.href = info.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        card.append(el('h3', '', item), el('p', '', info.summary),
+          el('p', 'meta', `出典：${info.source}／確認日：2026-12-20／確認状態：公式情報で確認`), link);
+      } else {
+        card.append(el('h3', '', item), el('p', '', '公式情報で確認できる内容がまだありません。'));
+      }
       list.append(card);
     }
     if (!list.children.length) list.append(el('p', '', '該当する項目がありません。'));
@@ -345,7 +369,7 @@ function renderRegions(): void {
     list.replaceChildren();
     for (const pref of PREFECTURES.filter((p) => p.includes(search.value.trim()))) {
       const card = el('article', 'card');
-      card.append(el('h3', '', pref), el('p', '', '漁業・養殖業情報：未取得（公式統計で確認）'));
+      card.append(el('h3', '', pref), el('p', '', '都道府県別の実データは「実データ」ページで確認できます。'));
       list.append(card);
     }
     if (!list.children.length) list.append(el('p', '', '該当する都道府県がありません。'));
