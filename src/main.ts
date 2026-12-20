@@ -142,6 +142,30 @@ function makeTable(headers: string[]): [HTMLTableElement, HTMLTableSectionElemen
   return [table, tbody];
 }
 const fmt = (v: number | null): string => (v === null ? 'データなし' : v.toLocaleString('ja-JP'));
+const pct = (v: number | null): string => (v === null || !Number.isFinite(v) ? 'データなし' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`);
+function downloadCsv(filename: string, rows: string[][]): void {
+  const esc = (c: string) => `"${c.replace(/"/g, '""')}"`;
+  const blob = new Blob(['\uFEFF' + rows.map((r) => r.map(esc).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = el('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function trendChart(rows: Array<[number, Array<number | null>]>, prefIdx: number, unit: string): HTMLElement {
+  const pts = rows.map(([y, vs]) => [y, vs[prefIdx] ?? null] as [number, number | null]).filter((x): x is [number, number] => x[1] !== null);
+  const box = el('div', 'card chart-card');
+  if (pts.length < 2) { box.append(el('p', 'meta', '推移グラフ：値が2件未満のため描画できません（データなし）。')); return box; }
+  const W = 720, H = 220, pad = 44;
+  const xs = pts.map((x) => x[0]), ys = pts.map((x) => x[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const sx = (x: number) => pad + ((x - x0) / Math.max(1, x1 - x0)) * (W - pad * 2);
+  const sy = (y: number) => H - pad - ((y - y0) / Math.max(1, y1 - y0)) * (H - pad * 2);
+  // null years break the line: build segments from original rows
+  let d = ''; let pen = false;
+  for (const [y, vs] of rows) { const v = vs[prefIdx] ?? null; if (v === null) { pen = false; continue; } d += `${pen ? 'L' : 'M'}${sx(y).toFixed(1)},${sy(v).toFixed(1)} `; pen = true; }
+  const latest = pts[pts.length - 1]!;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="推移グラフ" class="chart"><line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" class="chart-axis"/><path d="${d}" class="chart-line"/><circle cx="${sx(latest[0])}" cy="${sy(latest[1])}" r="4" class="chart-dot"/><text x="${pad}" y="${H - 14}" class="chart-label">${x0}年</text><text x="${W - pad - 52}" y="${H - 14}" class="chart-label">${x1}年</text><text x="${pad}" y="20" class="chart-label">最大 ${fmt(y1)}${unit}</text><text x="${pad}" y="${H - pad - 6}" class="chart-label">最小 ${fmt(y0)}${unit}</text></svg>`;
+  box.append(el('p', 'meta', `最新：${latest[0]}年 ${fmt(latest[1])}${unit}／値のある年：${pts.length}年分（データなしの年は線を切って表示し、補間しません）`));
+  return box;
+}
 
 async function renderStats(title: string, presetCategory = '全て'): Promise<void> {
   const page = el('section', '');
@@ -171,12 +195,14 @@ async function renderStats(title: string, presetCategory = '全て'): Promise<vo
   for (const [v, label] of [['desc', '値の大きい順'], ['asc', '値の小さい順'], ['pref', '都道府県順']]) { const o = el('option', '', label); o.value = v ?? ''; sortSel.append(o); }
   controls.append(catSel, seriesSel, yearSel, search, sortSel, prefSel);
   const info = el('p', 'meta');
-  const [table, tbody] = makeTable(['順位', '都道府県', '値', '単位', '年']);
+  const csvBtn = el('button', 'button secondary', '表示中をCSVで保存（出典付き）'); csvBtn.type = 'button';
+  const [table, tbody] = makeTable(['順位', '都道府県', '値', '単位', '年', '全国合計に占める割合', '前回値との増減率']);
   const trendTitle = el('h2', '', '都道府県別の推移');
   const [trendTable, trendBody] = makeTable(['年', '値', '単位']);
   const wrap = el('div', 'table-wrap'); wrap.append(table);
   const trendWrap = el('div', 'table-wrap'); trendWrap.append(trendTable);
-  page.append(summary, controls, info, wrap, trendTitle, trendWrap, sourceNote(index));
+  const chartSlot = el('div');
+  page.append(summary, controls, info, csvBtn, wrap, trendTitle, chartSlot, trendWrap, sourceNote(index));
 
   const fillSeries = () => {
     const list = index.series.filter((x) => catSel.value === '全て' || x.category === catSel.value);
@@ -191,8 +217,16 @@ async function renderStats(title: string, presetCategory = '全て'): Promise<vo
     }
     const data = await loadSeries(meta);
     const year = Number(yearSel.value);
-    const row = data.rows.find(([y]) => y === year);
-    const values = index.prefectures.map((name, i) => ({ name, value: row ? (row[1][i] ?? null) : null }));
+    const rowIdx = data.rows.findIndex(([y]) => y === year);
+    const row = rowIdx >= 0 ? data.rows[rowIdx] : undefined;
+    const prevRow = rowIdx > 0 ? data.rows[rowIdx - 1] : undefined;
+    const values = index.prefectures.map((name, i) => {
+      const value = row ? (row[1][i] ?? null) : null;
+      const prev = prevRow ? (prevRow[1][i] ?? null) : null;
+      return { name, value, change: value !== null && prev !== null && prev !== 0 ? ((value - prev) / Math.abs(prev)) * 100 : null };
+    });
+    const total = values.reduce((sum, x) => sum + (x.value ?? 0), 0);
+    const present = values.filter((x) => x.value !== null).length;
     const ranked = [...values].filter((x) => x.value !== null).sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
     const rankOf = new Map(ranked.map((x, i) => [x.name, i + 1]));
     let shown = values.filter((x) => x.name.includes(search.value.trim()));
@@ -200,13 +234,20 @@ async function renderStats(title: string, presetCategory = '全て'): Promise<vo
     if (sortSel.value === 'asc') shown = [...shown].sort((a, b) => (a.value ?? Infinity) - (b.value ?? Infinity));
     tbody.replaceChildren(...shown.map((x) => {
       const tr = el('tr');
-      tr.append(el('td', '', x.value === null ? '—' : String(rankOf.get(x.name) ?? '—')), el('td', '', x.name), el('td', '', fmt(x.value)), el('td', '', meta.unit), el('td', '', `${year}年`));
+      const share = x.value !== null && total !== 0 ? `${((x.value / total) * 100).toFixed(2)}%` : 'データなし';
+      tr.append(el('td', '', x.value === null ? '—' : String(rankOf.get(x.name) ?? '—')), el('td', '', x.name), el('td', '', fmt(x.value)), el('td', '', meta.unit), el('td', '', `${year}年`), el('td', '', share), el('td', '', pct(x.change)));
       return tr;
     }));
-    if (!shown.length) { const tr = el('tr'); const td = el('td', '', '該当する都道府県がありません。'); td.colSpan = 5; tr.append(td); tbody.append(tr); }
-    info.textContent = `${meta.name}（系列コード：${meta.code}）／対象期間：${meta.from}〜${meta.to}年／値の件数：${meta.count.toLocaleString('ja-JP')}件／表示：${shown.length}都道府県（${year}年）`;
+    if (!shown.length) { const tr = el('tr'); const td = el('td', '', '該当する都道府県がありません。'); td.colSpan = 7; tr.append(td); tbody.append(tr); }
+    info.textContent = `${meta.name}（系列コード：${meta.code}）／対象期間：${meta.from}〜${meta.to}年／値の件数：${meta.count.toLocaleString('ja-JP')}件／表示：${shown.length}都道府県（${year}年）／${year}年の全国合計（値のある${present}都道府県の合計）：${present ? fmt(total) : 'データなし'}${meta.unit}${prevRow ? `／増減率は前回値（${prevRow[0]}年）との比較` : '／前回値がないため増減率はデータなし'}`;
+    csvBtn.onclick = () => downloadCsv(`marine-${meta.code}-${year}.csv`, [
+      ['出典', index.sources.map((x) => `${x.name}（${x.license}）`).join(' / ')], ['取得日', index.retrievedAt], ['系列', meta.name], ['系列コード', meta.code], ['単位', meta.unit], ['年', String(year)],
+      ['順位', '都道府県', '値', '全国合計に占める割合(%)', '前回値との増減率(%)'],
+      ...shown.map((x) => [x.value === null ? '' : String(rankOf.get(x.name) ?? ''), x.name, x.value === null ? '' : String(x.value), x.value !== null && total !== 0 ? ((x.value / total) * 100).toFixed(2) : '', x.change === null ? '' : x.change.toFixed(2)]),
+    ]);
     const prefIdx = Number(prefSel.value);
     trendTitle.textContent = `${index.prefectures[prefIdx]}の推移：${meta.name}`;
+    chartSlot.replaceChildren(trendChart(data.rows, prefIdx, meta.unit));
     trendBody.replaceChildren(...data.rows.map(([y, vs]) => {
       const tr = el('tr');
       tr.append(el('td', '', `${y}年`), el('td', '', fmt(vs[prefIdx] ?? null)), el('td', '', meta.unit));
@@ -258,9 +299,20 @@ async function renderPortsReal(): Promise<void> {
     }));
     info.textContent = `全${ports.length.toLocaleString('ja-JP')}件中 ${matched.length.toLocaleString('ja-JP')}件が該当（最大200件表示）／取得日：${index.retrievedAt}／出典：© OpenStreetMap contributors（ODbL 1.0）`;
   };
-  search.addEventListener('input', draw);
-  draw();
-  page.append(search, info, wrap, sourceNote(index));
+  const mapBox = el('div', 'card chart-card');
+  const drawMap = (matched: PortRow[]) => {
+    const W = 720, H = 520, lon0 = 122, lon1 = 146.5, lat0 = 23.5, lat1 = 46;
+    const sx = (lon: number) => ((lon - lon0) / (lon1 - lon0)) * W;
+    const sy = (lat: number) => H - ((lat - lat0) / (lat1 - lat0)) * H;
+    const dots = matched.slice(0, 586).map(([name, lat, lon]) => `<circle cx="${sx(lon).toFixed(1)}" cy="${sy(lat).toFixed(1)}" r="3" class="map-dot"><title>${name.replace(/[<>&"]/g, '')}（${lat}, ${lon}）</title></circle>`).join('');
+    mapBox.innerHTML = `<h2>全国水産マップ（漁港の位置）</h2><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="漁港の全国分布図" class="chart map">${dots}</svg>`;
+    mapBox.append(el('p', 'meta', `検索に一致した${matched.length.toLocaleString('ja-JP')}件を緯度・経度で配置した分布図です（地図タイルは使わず、座標のみで描画）。点にカーソルを合わせると漁港名と座標を表示します。非公開の漁場位置や個人の操業位置は含みません。網羅性・管理主体・種類は未確認です。出典：© OpenStreetMap contributors（ODbL 1.0）／取得日：${index.retrievedAt}`));
+  };
+  const drawAll = () => { draw(); const q = search.value.trim(); drawMap(ports.filter((x) => !q || x[0].includes(q))); };
+  search.removeEventListener('input', draw);
+  search.addEventListener('input', drawAll);
+  drawAll();
+  page.append(search, info, mapBox, wrap, sourceNote(index));
 }
 
 async function renderRegionsReal(): Promise<void> {
@@ -303,7 +355,7 @@ function renderHome(): void {
     ['全国漁業統計', '漁獲量・生産額・就業者数', '#/fisheries'],
     ['養殖業分析', '品目別養殖生産と技術', '#/aquaculture'],
     ['水産資源モニター', '資源評価と漁獲動向', '#/resources'],
-    ['漁港データベース', '全国の漁港公開情報', '#/ports'],
+    ['漁港データベース・全国水産マップ', '漁港586件の検索と全国分布図', '#/ports'],
     ['海洋環境分析', '海水温と水産業の関係', '#/environment'],
     ['地域別水産業情報', '47都道府県の水産業', '#/regions'],
     ['ブックマーク', '魚種・漁港を保存（このブラウザ内）', '#/bookmarks'],

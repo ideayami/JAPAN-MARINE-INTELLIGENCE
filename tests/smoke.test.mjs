@@ -13,3 +13,10 @@ test('公的情報源リンクがある', () => {
 test('公開サイトにGit情報がない', () => {
   assert.doesNotMatch(main, /github/i);
 });
+test('全国水産マップ・推移グラフ・CSVがある', () => {
+  assert.match(main, /全国水産マップ/);
+  assert.match(main, /推移グラフ/);
+  assert.match(main, /CSVで保存/);
+  assert.match(main, /前回値との増減率/);
+  assert.match(main, /非公開の漁場位置や個人の操業位置は含みません/);
+});
