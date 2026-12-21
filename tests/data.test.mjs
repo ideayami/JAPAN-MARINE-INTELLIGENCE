@@ -23,3 +23,13 @@ test('魚種別・カタログ実データがある', () => {
   assert.ok(catalog.count >= 100);
   assert.ok(catalog.items.every((x) => x.title && x.url.startsWith('http')));
 });
+test('漁港再取得・灯台・カタログ拡充がある', () => {
+  assert.equal(index.ports.count, 598);
+  assert.equal(index.portsRetrievedAt, '2026-12-21');
+  assert.equal(index.catalog.count, 278);
+  const lh = JSON.parse(readFileSync(new URL('lighthouses.json', base), 'utf8'));
+  assert.equal(lh.count, 248);
+  assert.ok(lh.withCoords >= 200);
+  assert.match(lh.source.license, /CC0/);
+  assert.ok(lh.items.every((x) => x[0] && /^Q\d+$/.test(x[3])));
+});

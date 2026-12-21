@@ -25,3 +25,8 @@ test('魚種別分析とカタログがある', () => {
   assert.match(main, /漁業・水産関連データセットカタログ/);
   assert.match(main, /令和3年漁業・養殖業生産統計/);
 });
+test('灯台データベースがある', () => {
+  assert.match(main, /灯台データベース（実データ）/);
+  assert.match(main, /漁港598件/);
+  assert.match(main, /カタログメタデータ278件/);
+});

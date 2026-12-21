@@ -98,7 +98,7 @@ function sourceCards(): HTMLElement {
 
 
 interface SeriesMeta { file: string; code: string; name: string; unit: string; category: string; from: number; to: number; years: number[]; count: number }
-interface MarineIndex { retrievedAt: string; prefectures: string[]; series: SeriesMeta[]; seriesTotal: number; ports: { files: string[]; count: number }; species?: { file: string; groups: number; items: number; count: number }; catalog?: { file: string; count: number }; sources: Array<{ name: string; url: string; license: string; note: string }> }
+interface MarineIndex { retrievedAt: string; prefectures: string[]; series: SeriesMeta[]; seriesTotal: number; ports: { files: string[]; count: number }; portsRetrievedAt?: string; species?: { file: string; groups: number; items: number; count: number }; catalog?: { file: string; count: number }; lighthouses?: { file: string; count: number; withCoords: number }; sources: Array<{ name: string; url: string; license: string; note: string }> }
 interface SeriesData { code: string; name: string; unit: string; category: string; rows: Array<[number, Array<number | null>]> }
 type PortRow = [string, number, number, string, number];
 
@@ -298,22 +298,57 @@ async function renderPortsReal(): Promise<void> {
       tr.append(el('td', '', name), el('td', '', String(lat)), el('td', '', String(lon)), td);
       return tr;
     }));
-    info.textContent = `全${ports.length.toLocaleString('ja-JP')}件中 ${matched.length.toLocaleString('ja-JP')}件が該当（最大200件表示）／取得日：${index.retrievedAt}／出典：© OpenStreetMap contributors（ODbL 1.0）`;
+    info.textContent = `全${ports.length.toLocaleString('ja-JP')}件中 ${matched.length.toLocaleString('ja-JP')}件が該当（最大200件表示）／取得日：${index.portsRetrievedAt ?? index.retrievedAt}／出典：© OpenStreetMap contributors（ODbL 1.0）`;
   };
   const mapBox = el('div', 'card chart-card');
   const drawMap = (matched: PortRow[]) => {
     const W = 720, H = 520, lon0 = 122, lon1 = 146.5, lat0 = 23.5, lat1 = 46;
     const sx = (lon: number) => ((lon - lon0) / (lon1 - lon0)) * W;
     const sy = (lat: number) => H - ((lat - lat0) / (lat1 - lat0)) * H;
-    const dots = matched.slice(0, 586).map(([name, lat, lon]) => `<circle cx="${sx(lon).toFixed(1)}" cy="${sy(lat).toFixed(1)}" r="3" class="map-dot"><title>${name.replace(/[<>&"]/g, '')}（${lat}, ${lon}）</title></circle>`).join('');
+    const dots = matched.slice(0, 1000).map(([name, lat, lon]) => `<circle cx="${sx(lon).toFixed(1)}" cy="${sy(lat).toFixed(1)}" r="3" class="map-dot"><title>${name.replace(/[<>&"]/g, '')}（${lat}, ${lon}）</title></circle>`).join('');
     mapBox.innerHTML = `<h2>全国水産マップ（漁港の位置）</h2><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="漁港の全国分布図" class="chart map">${dots}</svg>`;
-    mapBox.append(el('p', 'meta', `検索に一致した${matched.length.toLocaleString('ja-JP')}件を緯度・経度で配置した分布図です（地図タイルは使わず、座標のみで描画）。点にカーソルを合わせると漁港名と座標を表示します。非公開の漁場位置や個人の操業位置は含みません。網羅性・管理主体・種類は未確認です。出典：© OpenStreetMap contributors（ODbL 1.0）／取得日：${index.retrievedAt}`));
+    mapBox.append(el('p', 'meta', `検索に一致した${matched.length.toLocaleString('ja-JP')}件を緯度・経度で配置した分布図です（地図タイルは使わず、座標のみで描画）。点にカーソルを合わせると漁港名と座標を表示します。非公開の漁場位置や個人の操業位置は含みません。網羅性・管理主体・種類は未確認です。出典：© OpenStreetMap contributors（ODbL 1.0）／取得日：${index.portsRetrievedAt ?? index.retrievedAt}`));
   };
   const drawAll = () => { draw(); const q = search.value.trim(); drawMap(ports.filter((x) => !q || x[0].includes(q))); };
   search.removeEventListener('input', draw);
   search.addEventListener('input', drawAll);
   drawAll();
-  page.append(search, info, mapBox, wrap, sourceNote(index));
+  const lighthouseSlot = el('div');
+  page.append(search, info, mapBox, wrap, lighthouseSlot, sourceNote(index));
+  void renderLighthousesInto(lighthouseSlot);
+}
+
+
+type LighthouseRow = [string, number | null, number | null, string];
+async function renderLighthousesInto(slot: HTMLElement): Promise<void> {
+  let data: { retrievedAt: string; count: number; withCoords: number; source: { name: string; url: string; license: string; note: string }; items: LighthouseRow[] };
+  try {
+    const res = await fetch('data/marine/lighthouses.json');
+    if (!res.ok) throw new Error(String(res.status));
+    data = (await res.json()) as typeof data;
+  } catch { slot.append(el('p', 'meta', '灯台データを取得できませんでした（未取得）。')); return; }
+  slot.append(el('h2', '', '灯台データベース（実データ）'),
+    el('p', 'meta', `${data.source.name}／取得日：${data.retrievedAt}／利用条件：${data.source.license}。${data.source.note}`));
+  const search = el('input', 'input'); search.placeholder = '灯台名で検索（例：犬吠埼）'; search.setAttribute('aria-label', '灯台名で検索');
+  const info = el('p', 'meta');
+  const [table, tbody] = makeTable(['灯台名', '緯度', '経度', '詳細']);
+  const wrap = el('div', 'table-wrap'); wrap.append(table);
+  const draw = () => {
+    const q = search.value.trim();
+    const matched = data.items.filter((x) => !q || x[0].includes(q));
+    tbody.replaceChildren(...matched.slice(0, 200).map(([name, lat, lon, qid]) => {
+      const tr = el('tr');
+      const a = el('a', '', '詳細を開く');
+      a.href = `https://www.wikidata.org/wiki/${qid}`; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      const td = el('td'); td.append(a);
+      tr.append(el('td', '', name), el('td', '', lat === null ? 'データなし' : String(lat)), el('td', '', lon === null ? 'データなし' : String(lon)), td);
+      return tr;
+    }));
+    info.textContent = `全${data.count.toLocaleString('ja-JP')}件（座標あり${data.withCoords.toLocaleString('ja-JP')}件）中 ${matched.length.toLocaleString('ja-JP')}件が該当（最大200件表示）`;
+  };
+  search.addEventListener('input', draw);
+  draw();
+  slot.append(search, info, wrap);
 }
 
 async function renderRegionsReal(): Promise<void> {
@@ -485,12 +520,12 @@ function renderHome(): void {
   page.append(el('h1', '', '日本の水産業を、データでつなぐ'), notice());
   const grid = el('div', 'card-grid');
   const cards: Array<[string, string, string]> = [
-    ['実データ（都道府県別統計・漁港）', '統計29系列・値26,116件と漁港586件を検索・絞り込み', '#/data'],
+    ['実データ（都道府県別統計・漁港）', '統計29系列・値26,116件と漁港598件を検索・絞り込み', '#/data'],
     ['魚種別分析（実データ）', '魚種別・漁業種類別・養殖魚種別の全国生産量（2011〜2021年、累年は1926年〜）', '#/species'],
     ['全国漁業統計', '漁獲量・生産額・就業者数', '#/fisheries'],
     ['養殖業分析', '品目別養殖生産と技術', '#/aquaculture'],
     ['水産資源モニター', '資源評価と漁獲動向', '#/resources'],
-    ['漁港データベース・全国水産マップ', '漁港586件の検索と全国分布図', '#/ports'],
+    ['漁港・灯台データベース・全国水産マップ', '漁港598件の検索と全国分布図、灯台248件', '#/ports'],
     ['海洋環境分析', '海水温と水産業の関係', '#/environment'],
     ['地域別水産業情報', '47都道府県の水産業', '#/regions'],
     ['ブックマーク', '魚種・漁港を保存（このブラウザ内）', '#/bookmarks'],
@@ -643,7 +678,7 @@ function renderAi(): void {
 function renderSources(): void {
   const page = el('section', '');
   page.append(el('h1', '', 'データソース・更新状況'), notice(),
-    el('p', '', '実データ：総務省統計局 統計ダッシュボード WebAPI（公共データ利用規約PDL1.0・出典表示、2026-12-20取得、都道府県別29系列・値26,116件と全国指標2件）、農林水産省「令和3年漁業・養殖業生産統計」（政府標準利用規約第2.0版、魚種別等6表・195項目・値3,198件）、OpenStreetMap（ODbL 1.0・© OpenStreetMap contributors、漁港586件）、e-Govデータポータルのカタログメタデータ150件。その他の情報源は利用規約を確認し、無断スクレイピングはしません。'),
+    el('p', '', '実データ：総務省統計局 統計ダッシュボード WebAPI（公共データ利用規約PDL1.0・出典表示、2026-12-20取得、都道府県別29系列・値26,116件と全国指標2件）、農林水産省「令和3年漁業・養殖業生産統計」（政府標準利用規約第2.0版、魚種別等6表・195項目・値3,198件）、OpenStreetMap（ODbL 1.0・© OpenStreetMap contributors、漁港598件・2026-12-21再取得）、Wikidata（CC0 1.0、灯台248件・2026-12-21取得）、e-Govデータポータルのカタログメタデータ278件（2026-12-21再取得）。その他の情報源は利用規約を確認し、無断スクレイピングはしません。'),
     sourceCards());
   const catalogSlot = el('div');
   page.append(catalogSlot);
