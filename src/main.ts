@@ -98,6 +98,27 @@ function sourceCards(): HTMLElement {
 }
 
 
+const RELATED_PROJECTS = [
+  { name: 'JAPAN FUTURE LAB', url: 'https://japan-future-lab.pages.dev/', note: '日本全国の社会問題・地域課題・統計データの可視化と将来シミュレーション。水産業の背景となる人口・地域の変化をあわせて確認できます。' },
+  { name: 'JAPAN TRAVEL MAP', url: 'https://japan-travel-map-eny.pages.dev/', note: '日本全国のお出かけ・観光情報。漁港のある地域への旅行・訪問の参考にできます（漁港の営業・見学可否は未確認のため公式情報で確認してください）。' },
+];
+function relatedProjects(): HTMLElement {
+  const box = el('section', '');
+  box.append(el('h2', '', '他プロジェクト連携（関連プラットフォーム）'),
+    el('p', 'meta', '同じ完全無料の方針で公開している関連プラットフォームへのリンクです。データの出典・確認状態は各サイトの表示に従ってください。'));
+  const grid = el('div', 'card-grid');
+  for (const proj of RELATED_PROJECTS) {
+    const card = el('article', 'card');
+    const link = el('a', 'button secondary', '関連サイトを開く');
+    link.href = proj.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    card.append(el('h3', '', proj.name), el('p', '', proj.note), link);
+    grid.append(card);
+  }
+  box.append(grid);
+  return box;
+}
+
+
 interface SeriesMeta { file: string; code: string; name: string; unit: string; category: string; from: number; to: number; years: number[]; count: number }
 interface MarineIndex { retrievedAt: string; prefectures: string[]; series: SeriesMeta[]; seriesTotal: number; ports: { files: string[]; count: number }; portsRetrievedAt?: string; species?: { file: string; groups: number; items: number; count: number }; catalog?: { file: string; count: number }; lighthouses?: { file: string; count: number; withCoords: number }; sources: Array<{ name: string; url: string; license: string; note: string }> }
 interface SeriesData { code: string; name: string; unit: string; category: string; rows: Array<[number, Array<number | null>]> }
@@ -286,6 +307,7 @@ async function renderPortsReal(): Promise<void> {
   status.remove();
   const search = el('input', 'input'); search.placeholder = '漁港名で検索（例：真鶴）'; search.setAttribute('aria-label', '漁港名で検索');
   const info = el('p', 'meta');
+  const csvBtn = el('button', 'button secondary', '漁港の検索結果をCSVで保存（出典付き）'); csvBtn.type = 'button';
   const [table, tbody] = makeTable(['漁港名', '緯度', '経度', '地図']);
   const wrap = el('div', 'table-wrap'); wrap.append(table);
   const draw = () => {
@@ -300,6 +322,12 @@ async function renderPortsReal(): Promise<void> {
       return tr;
     }));
     info.textContent = `全${ports.length.toLocaleString('ja-JP')}件中 ${matched.length.toLocaleString('ja-JP')}件が該当（最大200件表示）／取得日：${index.portsRetrievedAt ?? index.retrievedAt}／出典：© OpenStreetMap contributors（ODbL 1.0）`;
+    csvBtn.onclick = () => downloadCsv('marine-ports.csv', [
+      ['出典', 'OpenStreetMap contributors（ODbL 1.0）'], ['取得日', index.portsRetrievedAt ?? index.retrievedAt],
+      ['注意', '網羅性・所在地の都道府県・管理主体・漁港の種類は未確認。非公開の漁場位置や個人の操業位置は含みません'],
+      ['漁港名', '緯度', '経度'],
+      ...matched.map(([name, lat, lon]) => [name, String(lat), String(lon)]),
+    ]);
   };
   const mapBox = el('div', 'card chart-card');
   const lhLabel = el('label', 'meta');
@@ -340,7 +368,7 @@ async function renderPortsReal(): Promise<void> {
   });
   drawAll();
   const lighthouseSlot = el('div');
-  page.append(search, info, lhLabel, mapBox, wrap, lighthouseSlot, sourceNote(index));
+  page.append(search, info, csvBtn, lhLabel, mapBox, wrap, lighthouseSlot, sourceNote(index));
   void renderLighthousesInto(lighthouseSlot);
 }
 
@@ -357,6 +385,7 @@ async function renderLighthousesInto(slot: HTMLElement): Promise<void> {
     el('p', 'meta', `${data.source.name}／取得日：${data.retrievedAt}／利用条件：${data.source.license}。${data.source.note}`));
   const search = el('input', 'input'); search.placeholder = '灯台名で検索（例：犬吠埼）'; search.setAttribute('aria-label', '灯台名で検索');
   const info = el('p', 'meta');
+  const csvBtn = el('button', 'button secondary', '灯台の検索結果をCSVで保存（出典付き）'); csvBtn.type = 'button';
   const [table, tbody] = makeTable(['灯台名', '緯度', '経度', '詳細']);
   const wrap = el('div', 'table-wrap'); wrap.append(table);
   const draw = () => {
@@ -371,10 +400,16 @@ async function renderLighthousesInto(slot: HTMLElement): Promise<void> {
       return tr;
     }));
     info.textContent = `全${data.count.toLocaleString('ja-JP')}件（座標あり${data.withCoords.toLocaleString('ja-JP')}件）中 ${matched.length.toLocaleString('ja-JP')}件が該当（最大200件表示）`;
+    csvBtn.onclick = () => downloadCsv('marine-lighthouses.csv', [
+      ['出典', `${data.source.name}（${data.source.license}）`], ['取得日', data.retrievedAt],
+      ['注意', '網羅性・点灯状況・管理主体は未確認。座標がない項目は空欄です'],
+      ['灯台名', '緯度', '経度'],
+      ...matched.map(([name, lat, lon]) => [name, lat === null ? '' : String(lat), lon === null ? '' : String(lon)]),
+    ]);
   };
   search.addEventListener('input', draw);
   draw();
-  slot.append(search, info, wrap);
+  slot.append(search, info, csvBtn, wrap);
 }
 
 async function renderRegionsReal(): Promise<void> {
@@ -455,6 +490,7 @@ async function renderSpecies(): Promise<void> {
   const [table, tbody] = makeTable(['順位', '項目', '値', '単位', '年', '前年との増減率']);
   const wrap = el('div', 'table-wrap'); wrap.append(table);
   const trendTitle = el('h2', '', '項目別の推移');
+  const trendSummary = el('div', 'card-grid');
   const chartSlot = el('div');
   const [trendTable, trendBody] = makeTable(['年', '値', '単位']);
   const trendWrap = el('div', 'table-wrap'); trendWrap.append(trendTable);
@@ -477,7 +513,7 @@ async function renderSpecies(): Promise<void> {
       el('td', '', n.values.length ? `${n.values[0]?.[0]}〜${n.values[n.values.length - 1]?.[0]}年` : 'データなし'), el('td', '', `${present.length}件`));
     return tr;
   }));
-  page.append(controls, info, csvBtn, wrap, trendTitle, chartSlot, trendWrap, natTitle, natWrap, srcBox);
+  page.append(controls, info, csvBtn, wrap, trendTitle, trendSummary, chartSlot, trendWrap, natTitle, natWrap, srcBox);
 
   const draw = () => {
     const group = data.groups.find((g) => g.id === groupSel.value) ?? data.groups[0];
@@ -512,6 +548,22 @@ async function renderSpecies(): Promise<void> {
     const item = group.items[Number(itemSel.value)] ?? group.items[0];
     if (item) {
       trendTitle.textContent = `${item.name}の推移：${group.title}`;
+      const present = group.years.map((y, i) => [y, item.values[i] ?? null] as [number, number | null]).filter((x): x is [number, number] => x[1] !== null);
+      const latestP = present[present.length - 1];
+      const peakP = present.reduce<[number, number] | undefined>((best, x) => (!best || x[1] > best[1] ? x : best), undefined);
+      const recent = present.slice(-5);
+      const recentAvg = recent.length ? recent.reduce((a, x) => a + x[1], 0) / recent.length : null;
+      const cards: Array<[string, string]> = [
+        [latestP ? `${fmt(latestP[1])}${group.unit}` : 'データなし', latestP ? `最新値（${latestP[0]}年）` : '最新値'],
+        [peakP ? `${fmt(peakP[1])}${group.unit}` : 'データなし', peakP ? `ピーク（${peakP[0]}年）` : 'ピーク'],
+        [latestP && peakP && peakP[1] !== 0 ? `${((latestP[1] / peakP[1]) * 100).toFixed(1)}%` : 'データなし', '最新値のピーク比'],
+        [recentAvg === null ? 'データなし' : `${fmt(Math.round(recentAvg * 10) / 10)}${group.unit}`, `直近${recent.length}件の平均（値のある年のみ・補間なし）`],
+      ];
+      trendSummary.replaceChildren(...cards.map(([value, label]) => {
+        const card = el('article', 'card stat-card');
+        card.append(el('p', 'stat-value', value), el('p', 'stat-label', label));
+        return card;
+      }));
       chartSlot.replaceChildren(trendChart(group.years.map((y, i) => [y, [item.values[i] ?? null]] as [number, Array<number | null>]), 0, group.unit));
       trendBody.replaceChildren(...group.years.map((y, i) => {
         const tr = el('tr');
@@ -707,7 +759,7 @@ function renderHome(): void {
     card.append(el('h3', '', title), el('p', '', text), link);
     grid.append(card);
   }
-  page.append(grid);
+  page.append(grid, relatedProjects());
   root.replaceChildren(page);
 }
 
@@ -848,7 +900,7 @@ function renderSources(): void {
     el('p', '', '実データ：総務省統計局 統計ダッシュボード WebAPI（公共データ利用規約PDL1.0・出典表示、2026-12-20取得、都道府県別29系列・値26,116件と全国指標2件）、農林水産省「令和3年漁業・養殖業生産統計」（政府標準利用規約第2.0版、魚種別等6表・195項目・値3,198件）、OpenStreetMap（ODbL 1.0・© OpenStreetMap contributors、漁港598件・2026-12-21再取得）、Wikidata（CC0 1.0、灯台248件・2026-12-21取得）、e-Govデータポータルのカタログメタデータ278件（2026-12-21再取得）。その他の情報源は利用規約を確認し、無断スクレイピングはしません。'),
     sourceCards());
   const catalogSlot = el('div');
-  page.append(catalogSlot);
+  page.append(catalogSlot, relatedProjects());
   root.replaceChildren(page);
   void renderCatalogInto(catalogSlot);
 }
