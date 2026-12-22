@@ -37,3 +37,12 @@ test('資源レーダー・灯台重ね表示・地域別順位がある', () =>
   assert.match(main, /全国順位/);
   assert.match(main, /marine-region-/);
 });
+test('漁港・灯台CSVと魚種推移サマリーと他プロジェクト連携がある', () => {
+  assert.match(main, /漁港の検索結果をCSVで保存（出典付き）/);
+  assert.match(main, /灯台の検索結果をCSVで保存（出典付き）/);
+  assert.match(main, /最新値のピーク比/);
+  assert.match(main, /値のある年のみ・補間なし/);
+  assert.match(main, /他プロジェクト連携（関連プラットフォーム）/);
+  assert.match(main, /japan-future-lab\.pages\.dev/);
+  assert.match(main, /japan-travel-map-eny\.pages\.dev/);
+});
