@@ -51,6 +51,7 @@ app.innerHTML = `
         <a href="#/">トップ</a>
         <a href="#/data">実データ</a>
         <a href="#/species">魚種別</a>
+        <a href="#/radar">資源レーダー</a>
         <a href="#/fisheries">漁業統計</a>
         <a href="#/aquaculture">養殖業分析</a>
         <a href="#/resources">水産資源</a>
@@ -301,20 +302,45 @@ async function renderPortsReal(): Promise<void> {
     info.textContent = `全${ports.length.toLocaleString('ja-JP')}件中 ${matched.length.toLocaleString('ja-JP')}件が該当（最大200件表示）／取得日：${index.portsRetrievedAt ?? index.retrievedAt}／出典：© OpenStreetMap contributors（ODbL 1.0）`;
   };
   const mapBox = el('div', 'card chart-card');
+  const lhLabel = el('label', 'meta');
+  const lhCheck = el('input'); lhCheck.type = 'checkbox';
+  lhLabel.append(lhCheck, document.createTextNode(' 灯台（座標あり）も地図に重ねて表示する'));
+  let lighthousePoints: Array<[string, number, number]> | null = null;
   const drawMap = (matched: PortRow[]) => {
     const W = 720, H = 520, lon0 = 122, lon1 = 146.5, lat0 = 23.5, lat1 = 46;
     const sx = (lon: number) => ((lon - lon0) / (lon1 - lon0)) * W;
     const sy = (lat: number) => H - ((lat - lat0) / (lat1 - lat0)) * H;
     const dots = matched.slice(0, 1000).map(([name, lat, lon]) => `<circle cx="${sx(lon).toFixed(1)}" cy="${sy(lat).toFixed(1)}" r="3" class="map-dot"><title>${name.replace(/[<>&"]/g, '')}（${lat}, ${lon}）</title></circle>`).join('');
-    mapBox.innerHTML = `<h2>全国水産マップ（漁港の位置）</h2><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="漁港の全国分布図" class="chart map">${dots}</svg>`;
-    mapBox.append(el('p', 'meta', `検索に一致した${matched.length.toLocaleString('ja-JP')}件を緯度・経度で配置した分布図です（地図タイルは使わず、座標のみで描画）。点にカーソルを合わせると漁港名と座標を表示します。非公開の漁場位置や個人の操業位置は含みません。網羅性・管理主体・種類は未確認です。出典：© OpenStreetMap contributors（ODbL 1.0）／取得日：${index.portsRetrievedAt ?? index.retrievedAt}`));
+    const lhDots = lhCheck.checked && lighthousePoints
+      ? lighthousePoints.map(([name, lat, lon]) => `<path d="M${sx(lon).toFixed(1)},${(sy(lat) - 5).toFixed(1)} l4.5,8 h-9 z" class="map-lighthouse"><title>${name.replace(/[<>&"]/g, '')}（${lat}, ${lon}）</title></path>`).join('')
+      : '';
+    mapBox.innerHTML = `<h2>全国水産マップ（漁港の位置）</h2><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="漁港の全国分布図" class="chart map">${dots}${lhDots}</svg>`;
+    const lhNote = lhCheck.checked
+      ? (lighthousePoints ? `橙色の三角は灯台${lighthousePoints.length.toLocaleString('ja-JP')}件（座標ありのみ、出典：Wikidata（CC0 1.0）、網羅性・点灯状況は未確認）です。` : '灯台データを読み込み中です…')
+      : '';
+    mapBox.append(el('p', 'meta', `検索に一致した漁港${matched.length.toLocaleString('ja-JP')}件を緯度・経度で配置した分布図です（地図タイルは使わず、座標のみで描画）。点にカーソルを合わせると名称と座標を表示します。${lhNote}非公開の漁場位置や個人の操業位置は含みません。網羅性・管理主体・種類は未確認です。出典：© OpenStreetMap contributors（ODbL 1.0）／取得日：${index.portsRetrievedAt ?? index.retrievedAt}`));
   };
   const drawAll = () => { draw(); const q = search.value.trim(); drawMap(ports.filter((x) => !q || x[0].includes(q))); };
   search.removeEventListener('input', draw);
   search.addEventListener('input', drawAll);
+  lhCheck.addEventListener('change', () => {
+    if (lhCheck.checked && lighthousePoints === null) {
+      drawAll();
+      void (async () => {
+        try {
+          const res = await fetch('data/marine/lighthouses.json');
+          if (!res.ok) throw new Error(String(res.status));
+          const data = (await res.json()) as { items: LighthouseRow[] };
+          lighthousePoints = data.items.filter((x): x is [string, number, number, string] => x[1] !== null && x[2] !== null)
+            .map(([name, lat, lon]) => [name, lat, lon] as [string, number, number]);
+        } catch { lighthousePoints = []; }
+        drawAll();
+      })();
+    } else drawAll();
+  });
   drawAll();
   const lighthouseSlot = el('div');
-  page.append(search, info, mapBox, wrap, lighthouseSlot, sourceNote(index));
+  page.append(search, info, lhLabel, mapBox, wrap, lighthouseSlot, sourceNote(index));
   void renderLighthousesInto(lighthouseSlot);
 }
 
@@ -354,7 +380,7 @@ async function renderLighthousesInto(slot: HTMLElement): Promise<void> {
 async function renderRegionsReal(): Promise<void> {
   const page = el('section', '');
   page.append(el('h1', '', '地域別水産業情報（実データ）'), notice(),
-    el('p', '', '都道府県を選ぶと、各統計系列の最新年の値を一覧表示します。系列ごとに最新年が異なります。'));
+    el('p', '', '都道府県を選ぶと、各統計系列で値のある最新年の値と、その年の全国順位（値の大きい順）・全国合計に占める割合を一覧表示します。系列ごとに最新年が異なります。割合の系列（単位が％）では全国合計比は意味を持たないため「データなし」とします。'));
   const status = el('p', 'meta', '実データを読み込み中です…');
   page.append(status);
   root.replaceChildren(page);
@@ -363,23 +389,41 @@ async function renderRegionsReal(): Promise<void> {
   status.remove();
   const prefSel = el('select', 'input'); prefSel.setAttribute('aria-label', '都道府県');
   index.prefectures.forEach((name, i) => { const o = el('option', '', name); o.value = String(i); prefSel.append(o); });
-  const [table, tbody] = makeTable(['統計系列', '分類', '最新年', '値', '単位', '対象期間']);
+  const csvBtn = el('button', 'button secondary', '表示中をCSVで保存（出典付き）'); csvBtn.type = 'button';
+  const [table, tbody] = makeTable(['統計系列', '分類', '最新年', '値', '単位', '全国順位', '全国合計に占める割合', '対象期間']);
   const wrap = el('div', 'table-wrap'); wrap.append(table);
   const all = await Promise.all(index.series.map((m) => loadSeries(m)));
   const draw = () => {
     const i = Number(prefSel.value);
+    const prefName = index.prefectures[i] ?? '';
+    const rowsOut: string[][] = [];
     tbody.replaceChildren(...index.series.map((meta, k) => {
       const rows = all[k]?.rows ?? [];
       let latest: [number, number | null] = [meta.to, null];
-      for (let r = rows.length - 1; r >= 0; r--) { const rv = rows[r]?.[1][i]; if (rv !== null && rv !== undefined) { latest = [rows[r]?.[0] ?? meta.to, rv]; break; } }
+      let latestRow: Array<number | null> = [];
+      for (let r = rows.length - 1; r >= 0; r--) { const rv = rows[r]?.[1][i]; if (rv !== null && rv !== undefined) { latest = [rows[r]?.[0] ?? meta.to, rv]; latestRow = rows[r]?.[1] ?? []; break; } }
+      const present = latestRow.filter((v): v is number => v !== null && v !== undefined);
+      const rank = latest[1] === null ? null : present.filter((v) => v > (latest[1] as number)).length + 1;
+      const total = present.reduce((a, b) => a + b, 0);
+      const share = latest[1] !== null && meta.unit !== '%' && total !== 0 ? (latest[1] / total) * 100 : null;
+      rowsOut.push([meta.name, meta.category, String(latest[0]), latest[1] === null ? '' : String(latest[1]), meta.unit,
+        rank === null ? '' : `${rank}/${present.length}`, share === null ? '' : share.toFixed(2), `${meta.from}-${meta.to}`]);
       const tr = el('tr');
-      tr.append(el('td', '', meta.name), el('td', '', meta.category), el('td', '', `${latest[0]}年`), el('td', '', fmt(latest[1])), el('td', '', meta.unit), el('td', '', `${meta.from}〜${meta.to}年`));
+      tr.append(el('td', '', meta.name), el('td', '', meta.category), el('td', '', `${latest[0]}年`), el('td', '', fmt(latest[1])), el('td', '', meta.unit),
+        el('td', '', rank === null ? 'データなし' : `${rank}位／${present.length}都道府県中`),
+        el('td', '', share === null ? 'データなし' : `${share.toFixed(2)}%`),
+        el('td', '', `${meta.from}〜${meta.to}年`));
       return tr;
     }));
+    csvBtn.onclick = () => downloadCsv(`marine-region-${prefName}.csv`, [
+      ['出典', index.sources.map((x) => `${x.name}（${x.license}）`).join(' / ')], ['取得日', index.retrievedAt], ['都道府県', prefName],
+      ['統計系列', '分類', '最新年', '値', '単位', '全国順位（値のある都道府県中）', '全国合計に占める割合(%)', '対象期間'],
+      ...rowsOut,
+    ]);
   };
   prefSel.addEventListener('change', draw);
   draw();
-  page.append(prefSel, wrap, sourceNote(index));
+  page.append(prefSel, csvBtn, wrap, sourceNote(index));
 }
 
 interface SpeciesGroup { id: string; title: string; unit: string; years: number[]; count: number; items: Array<{ name: string; values: Array<number | null> }> }
@@ -483,6 +527,128 @@ async function renderSpecies(): Promise<void> {
   draw();
 }
 
+const AGGREGATE_RE = /(合計|小計|総生産量|／計$|^計$)/;
+function radarClass(change: number | null): string {
+  if (change === null) return 'データなし';
+  if (change >= 20) return '増加';
+  if (change >= 5) return '増加傾向';
+  if (change > -5) return '横ばい';
+  if (change > -20) return '減少傾向';
+  return '減少';
+}
+
+async function renderRadar(): Promise<void> {
+  const page = el('section', '');
+  page.append(el('h1', '', '資源レーダー（生産量の変化・実データ）'), notice(),
+    el('p', '', '魚種・品目ごとの公表生産量（実績）の変化を機械的に区分して一覧するページです。これは資源量の推定や公式の資源評価ではなく、生産量が増えた／減ったという事実の整理です。資源の状態は水産研究・教育機構等の公式の資源評価で確認してください。'));
+  const status = el('p', 'meta', '魚種別データを読み込み中です…');
+  page.append(status);
+  root.replaceChildren(page);
+  let data: SpeciesData;
+  try {
+    const res = await fetch('data/marine/species.json');
+    if (!res.ok) throw new Error(String(res.status));
+    data = (await res.json()) as SpeciesData;
+  } catch { status.textContent = '魚種別データを取得できませんでした（未取得）。'; return; }
+  status.remove();
+  const controls = el('div', 'controls');
+  const groupSel = el('select', 'input'); groupSel.setAttribute('aria-label', '表の種類');
+  for (const g of data.groups) { const o = el('option', '', `${g.title}（${g.items.length}項目・${g.unit}）`); o.value = g.id; groupSel.append(o); }
+  const horizonSel = el('select', 'input'); horizonSel.setAttribute('aria-label', '比較する期間');
+  for (const [v, label] of [['1', '前年と比較'], ['5', '5年前と比較'], ['10', '10年前と比較']] as Array<[string, string]>) {
+    const o = el('option', '', label); o.value = v; horizonSel.append(o);
+  }
+  horizonSel.value = '10';
+  const sortSel = el('select', 'input'); sortSel.setAttribute('aria-label', '並び順');
+  for (const [v, label] of [['changeAsc', '減少率の大きい順'], ['changeDesc', '増加率の大きい順'], ['valueDesc', '最新値の大きい順']] as Array<[string, string]>) {
+    const o = el('option', '', label); o.value = v; sortSel.append(o);
+  }
+  const search = el('input', 'input'); search.placeholder = '魚種・項目名で検索（例：いわし）'; search.setAttribute('aria-label', '魚種・項目名で検索');
+  const aggLabel = el('label', 'meta');
+  const aggCheck = el('input'); aggCheck.type = 'checkbox'; aggCheck.checked = true;
+  aggLabel.append(aggCheck, document.createTextNode(' 合計・小計などの集計項目を除く'));
+  controls.append(groupSel, horizonSel, sortSel, search);
+  const info = el('p', 'meta');
+  const summary = el('div', 'card-grid');
+  const csvBtn = el('button', 'button secondary', '表示中をCSVで保存（出典付き）'); csvBtn.type = 'button';
+  const [table, tbody] = makeTable(['項目', '区分', '最新年', '最新値', '比較年', '比較値', '増減率', 'ピーク年', 'ピーク値', 'ピーク比']);
+  const wrap = el('div', 'table-wrap'); wrap.append(table);
+  const srcBox = el('div', 'card notice');
+  srcBox.append(el('h3', '', '出典・取得日・利用条件・区分の定義'));
+  const a = el('a', '', data.source.name); a.href = data.source.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+  const line = el('p', 'meta');
+  line.append(a, document.createTextNode(`／取得日：${data.retrievedAt}／利用条件：${data.source.license}。${data.source.note}`));
+  srcBox.append(line, el('p', 'meta', '区分の定義（増減率による機械的区分）：+20%以上「増加」、+5%以上「増加傾向」、-5%超〜+5%未満「横ばい」、-20%超〜-5%以下「減少傾向」、-20%以下「減少」。比較年の値がない項目は「データなし」とし、補間しません。生産量の変化は資源量の変化と同義ではありません（漁獲努力・規制・需要等でも変わります）。'));
+  page.append(controls, aggLabel, info, summary, csvBtn, wrap, srcBox);
+
+  const draw = () => {
+    const group = data.groups.find((g) => g.id === groupSel.value) ?? data.groups[0];
+    if (!group) return;
+    const horizon = Number(horizonSel.value);
+    const q = search.value.trim();
+    const rows = group.items
+      .filter((it) => !aggCheck.checked || !AGGREGATE_RE.test(it.name))
+      .filter((it) => !q || it.name.includes(q))
+      .map((it) => {
+        let latestIdx = -1;
+        for (let i = it.values.length - 1; i >= 0; i--) { if (it.values[i] !== null && it.values[i] !== undefined) { latestIdx = i; break; } }
+        const latestYear = latestIdx >= 0 ? (group.years[latestIdx] ?? null) : null;
+        const latest = latestIdx >= 0 ? (it.values[latestIdx] ?? null) : null;
+        const cmpYear = latestYear === null ? null : latestYear - horizon;
+        const cmpIdx = cmpYear === null ? -1 : group.years.indexOf(cmpYear);
+        const cmp = cmpIdx >= 0 ? (it.values[cmpIdx] ?? null) : null;
+        const change = latest !== null && cmp !== null && cmp !== 0 ? ((latest - cmp) / Math.abs(cmp)) * 100 : null;
+        let peakIdx = -1;
+        it.values.forEach((v, i) => { if (v !== null && (peakIdx < 0 || v > (it.values[peakIdx] ?? -Infinity))) peakIdx = i; });
+        const peak = peakIdx >= 0 ? (it.values[peakIdx] ?? null) : null;
+        return {
+          name: it.name, cls: radarClass(change), latestYear, latest, cmpYear: cmp === null ? null : cmpYear, cmp, change,
+          peakYear: peakIdx >= 0 ? (group.years[peakIdx] ?? null) : null, peak,
+          peakRatio: latest !== null && peak !== null && peak !== 0 ? (latest / peak) * 100 : null,
+        };
+      });
+    const counts = new Map<string, number>();
+    for (const r of rows) counts.set(r.cls, (counts.get(r.cls) ?? 0) + 1);
+    summary.replaceChildren(...['増加', '増加傾向', '横ばい', '減少傾向', '減少', 'データなし'].map((cls) => {
+      const card = el('article', 'card stat-card');
+      card.append(el('p', 'stat-value', `${counts.get(cls) ?? 0}項目`), el('p', 'stat-label', cls));
+      return card;
+    }));
+    const shown = [...rows].sort((x, y) => {
+      if (sortSel.value === 'changeDesc') return (y.change ?? -Infinity) - (x.change ?? -Infinity);
+      if (sortSel.value === 'valueDesc') return (y.latest ?? -Infinity) - (x.latest ?? -Infinity);
+      return (x.change ?? Infinity) - (y.change ?? Infinity);
+    });
+    tbody.replaceChildren(...shown.map((r) => {
+      const tr = el('tr');
+      tr.append(el('td', '', r.name), el('td', '', r.cls),
+        el('td', '', r.latestYear === null ? 'データなし' : `${r.latestYear}年`), el('td', '', r.latest === null ? 'データなし' : `${fmt(r.latest)}${group.unit}`),
+        el('td', '', r.cmpYear === null ? 'データなし' : `${r.cmpYear}年`), el('td', '', r.cmp === null ? 'データなし' : `${fmt(r.cmp)}${group.unit}`),
+        el('td', '', pct(r.change)),
+        el('td', '', r.peakYear === null ? 'データなし' : `${r.peakYear}年`), el('td', '', r.peak === null ? 'データなし' : `${fmt(r.peak)}${group.unit}`),
+        el('td', '', r.peakRatio === null ? 'データなし' : `${r.peakRatio.toFixed(1)}%`));
+      return tr;
+    }));
+    if (!shown.length) { const tr = el('tr'); const td = el('td', '', '該当する項目がありません。'); td.colSpan = 10; tr.append(td); tbody.append(tr); }
+    info.textContent = `${group.title}／表示：${shown.length}項目／比較：最新年と${horizon}年前（比較年の値がない項目はデータなし）／単位：${group.unit}／取得日：${data.retrievedAt}`;
+    csvBtn.onclick = () => downloadCsv(`marine-radar-${group.id}-${horizon}y.csv`, [
+      ['出典', `${data.source.name}（${data.source.license}）`], ['取得日', data.retrievedAt], ['表', group.title], ['単位', group.unit],
+      ['注意', '生産量の変化の機械的区分であり、資源量の推定・公式の資源評価ではありません'],
+      ['項目', '区分', '最新年', '最新値', '比較年', '比較値', '増減率(%)', 'ピーク年', 'ピーク値', 'ピーク比(%)'],
+      ...shown.map((r) => [r.name, r.cls, r.latestYear === null ? '' : String(r.latestYear), r.latest === null ? '' : String(r.latest),
+        r.cmpYear === null ? '' : String(r.cmpYear), r.cmp === null ? '' : String(r.cmp), r.change === null ? '' : r.change.toFixed(2),
+        r.peakYear === null ? '' : String(r.peakYear), r.peak === null ? '' : String(r.peak), r.peakRatio === null ? '' : r.peakRatio.toFixed(1)]),
+    ]);
+  };
+  groupSel.addEventListener('change', draw);
+  horizonSel.addEventListener('change', draw);
+  sortSel.addEventListener('change', draw);
+  search.addEventListener('input', draw);
+  aggCheck.addEventListener('change', draw);
+  draw();
+}
+
+
 interface CatalogData { retrievedAt: string; count: number; source: { name: string; url: string; license: string; note: string }; items: Array<{ title: string; org: string; modified: string; resources: number; url: string }> }
 
 async function renderCatalogInto(slot: HTMLElement): Promise<void> {
@@ -522,6 +688,7 @@ function renderHome(): void {
   const cards: Array<[string, string, string]> = [
     ['実データ（都道府県別統計・漁港）', '統計29系列・値26,116件と漁港598件を検索・絞り込み', '#/data'],
     ['魚種別分析（実データ）', '魚種別・漁業種類別・養殖魚種別の全国生産量（2011〜2021年、累年は1926年〜）', '#/species'],
+    ['資源レーダー（生産量の変化）', '魚種・品目ごとの生産量の増減を機械的に区分（資源評価ではありません）', '#/radar'],
     ['全国漁業統計', '漁獲量・生産額・就業者数', '#/fisheries'],
     ['養殖業分析', '品目別養殖生産と技術', '#/aquaculture'],
     ['水産資源モニター', '資源評価と漁獲動向', '#/resources'],
@@ -698,6 +865,7 @@ function renderAbout(): void {
 function route(): void {
   const hash = location.hash;
   if (hash.startsWith('#/species')) void renderSpecies();
+  else if (hash.startsWith('#/radar')) void renderRadar();
   else if (hash.startsWith('#/data')) void renderStats('実データ：都道府県別水産統計');
   else if (hash.startsWith('#/fisheries')) void renderStats('全国漁業統計（実データ）', '漁獲量');
   else if (hash.startsWith('#/aquaculture')) void renderStats('養殖業分析（実データ）', '養殖');

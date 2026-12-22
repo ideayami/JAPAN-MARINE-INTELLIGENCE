@@ -30,3 +30,10 @@ test('灯台データベースがある', () => {
   assert.match(main, /漁港598件/);
   assert.match(main, /カタログメタデータ278件/);
 });
+test('資源レーダー・灯台重ね表示・地域別順位がある', () => {
+  assert.match(main, /資源レーダー（生産量の変化・実データ）/);
+  assert.match(main, /資源量の推定や公式の資源評価ではなく/);
+  assert.match(main, /灯台（座標あり）も地図に重ねて表示する/);
+  assert.match(main, /全国順位/);
+  assert.match(main, /marine-region-/);
+});

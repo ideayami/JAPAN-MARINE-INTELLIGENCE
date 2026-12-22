@@ -42,3 +42,4 @@ body { margin:0; font-family: system-ui, -apple-system, "Hiragino Kaku Gothic Pr
 .chart-label{fill:var(--muted);font-size:13px}
 .map{background:#eef6ff;border:1px solid var(--border);border-radius:8px}
 .map-dot{fill:#0369a1;opacity:.75}
+.map-lighthouse{fill:#d97706;opacity:.85}
